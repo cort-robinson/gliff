@@ -1280,11 +1280,7 @@ impl App {
             tracing::debug!(vk, scan, extended, "key has no evdev code");
             return;
         };
-        // The worker filters repeat presses for legacy servers. Only send
-        // releases for keys whose press was forwarded.
-        if pressed {
-            self.pressed_keys.borrow_mut().insert(code);
-        } else if !self.pressed_keys.borrow_mut().remove(&code) {
+        if !keys::track_key(&mut self.pressed_keys.borrow_mut(), code, vk, pressed) {
             return;
         }
         self.send(ClientMsg::Key {

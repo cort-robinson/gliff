@@ -9,12 +9,15 @@
 //! the active layout the way GTK keyvals do on Linux.
 
 use std::cell::RefCell;
+use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
 const VK_CANCEL: u32 = 0x03;
 const VK_PAUSE: u32 = 0x13;
+const VK_CAPITAL: u32 = 0x14;
 const VK_SNAPSHOT: u32 = 0x2C;
 const VK_NUMLOCK: u32 = 0x90;
+const VK_SCROLL: u32 = 0x91;
 
 /// The evdev code for a key Windows reports as `scan` (with the E0
 /// `extended` flag) and virtual key `vk`, or `None` for a key with no evdev
@@ -118,6 +121,16 @@ pub fn modifier_of(vk: u32) -> u8 {
         0x5B | 0x5C => WIN,
         _ => 0,
     }
+}
+
+/// The server turns a repeat into a release and press. Keep modifiers and
+/// locks held, and let the worker filter ordinary repeats for legacy peers.
+pub fn track_key(held: &mut BTreeSet<u32>, code: u32, vk: u32, pressed: bool) -> bool {
+    if !pressed {
+        return held.remove(&code);
+    }
+    held.insert(code)
+        || (modifier_of(vk) == 0 && !matches!(vk, VK_CAPITAL | VK_NUMLOCK | VK_SCROLL))
 }
 
 /// How the user releases captured shortcuts back to Windows.
@@ -272,6 +285,28 @@ fn vk_name(vk: u32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn held_modifiers_and_locks_do_not_repeat_but_letters_do() {
+        let mut held = BTreeSet::new();
+        for (code, vk) in [
+            (42, 0xA0),
+            (29, 0xA2),
+            (56, 0xA4),
+            (125, 0x5B),
+            (58, VK_CAPITAL),
+            (69, VK_NUMLOCK),
+            (70, VK_SCROLL),
+        ] {
+            assert!(track_key(&mut held, code, vk, true));
+            assert!(!track_key(&mut held, code, vk, true));
+            assert!(track_key(&mut held, 30, 0x41, true));
+            assert!(track_key(&mut held, 30, 0x41, true));
+            assert!(track_key(&mut held, 30, 0x41, false));
+            assert!(track_key(&mut held, code, vk, false));
+            assert!(!track_key(&mut held, code, vk, false));
+        }
+    }
 
     #[test]
     fn main_block_keeps_set_one_numbering() {
