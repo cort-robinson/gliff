@@ -956,8 +956,11 @@ impl App {
                 mime_types,
                 files,
             } => {
-                if let (Some(cb), Some(tx)) = (&self.clipboard, self.input_tx.borrow().as_ref()) {
-                    cb.set_remote_offer(tx, serial, &mime_types, &files);
+                if let Some(tx) = self.input_tx.borrow().as_ref() {
+                    let _ = tx.send(ToWorker::SawServerOffer(serial));
+                    if let Some(cb) = &self.clipboard {
+                        cb.set_remote_offer(tx, serial, &mime_types, &files);
+                    }
                 }
             }
             Status::ClipboardRead {
@@ -992,6 +995,13 @@ impl App {
                 tracing::error!(machine = %self.name, error = %message, "incompatible server");
                 self.show_disconnected();
                 self.set_status(&message);
+                self.gave_up.set(true);
+                return false;
+            }
+            Status::EndedByHost(message) => {
+                tracing::info!(machine = %self.name, %message, "session ended by the host");
+                self.show_disconnected();
+                self.set_status("Disconnected by the host. Click to reconnect.");
                 self.gave_up.set(true);
                 return false;
             }
@@ -1270,22 +1280,13 @@ impl App {
             tracing::debug!(vk, scan, extended, "key has no evdev code");
             return;
         };
-        // Auto-repeat presses are dropped (the remote repeats on its own),
-        // and so are releases of keys whose press was never sent.
-        let forward = {
-            let mut keys = self.pressed_keys.borrow_mut();
-            if pressed {
-                keys.insert(code)
-            } else {
-                keys.remove(&code)
-            }
-        };
-        if forward {
-            self.send(ClientMsg::Key {
-                keycode: code,
-                pressed,
-            });
+        if !keys::track_key(&mut self.pressed_keys.borrow_mut(), code, vk, pressed) {
+            return;
         }
+        self.send(ClientMsg::Key {
+            keycode: code,
+            pressed,
+        });
     }
 
     fn mods(&self) -> u8 {
